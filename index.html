@@ -272,6 +272,9 @@ const IMG={cesta:IMG_BASE+"hf_20261225_132403_ed2e4fd7-fed3-4bc8-8b45-c19ffd21b6
   aguacate:IMG_BASE+"hf_20261225_133043_df09d211-37d5-4c2e-912d-267aac8d306d.e2ebb8eb5e8a27d1017246b1a2855372945d1885abc49558c3d232abb832ab57.png",
   sopa:IMG_BASE+"hf_20261225_133043_de0ee344-23b1-45d8-8c6a-8e1be791e698.04836f58c5e564bc0bb78508c55012a42d0adc0ba4d38fcfde3ddb760b3847c6.png"};
 const DEFAULT_CATS=["Desayuno","Almuerzo","Cena","Postre","Bebida","Otro"];
+/* Plantilla del prompt para generar la foto en otra IA; {receta} se sustituye por el nombre */
+const DEFAULT_STYLE="Render 3D realista y apetitoso de {receta}, estilo fotografía de producto premium, brillante, colores vivos, luz suave de estudio, sombra suave debajo, vista ligeramente desde arriba, objeto centrado y completo con margen alrededor, fondo blanco puro, sin texto, sin logotipos, sin personas, formato cuadrado 1:1.";
+const STYLE_MAX=2000;
 const $=id=>document.getElementById(id);
 function h(tag,props,...kids){
   const e=document.createElement(tag);
@@ -340,7 +343,8 @@ function cleanRecipe(r){
 }
 const cleanItem=r=>{r=obj(r);return {name:str(r.name)||"?",qty:num(r.qty),unit:str(r.unit,30),checked:!!r.checked,created:num(r.created)||0};};
 const cleanPrice=r=>{r=obj(r);return {name:str(r.name),price:num(r.price),packQty:num(r.packQty),packUnit:str(r.packUnit,30)};};
-const cleanSettings=r=>{r=obj(r);const l=(Array.isArray(r.list)?r.list:[]).map(x=>str(x,60)).filter(Boolean).slice(0,60);return {list:l.length?l:DEFAULT_CATS.slice()};};
+/* La colección de ajustes tiene dos documentos: el estilo de las fotos ({text}) y las categorías ({list}) */
+const cleanSettings=r=>{r=obj(r);if(typeof r.text==="string") return {text:r.text.slice(0,STYLE_MAX)};const l=(Array.isArray(r.list)?r.list:[]).map(x=>str(x,60)).filter(Boolean).slice(0,60);return {list:l.length?l:DEFAULT_CATS.slice()};};
 
 /* ---------- Almacén: memoria + base de datos ---------- */
 let db=null, assets=null, downloads=null, mode="loading", slow=false, saveError="";
@@ -406,6 +410,14 @@ async function connect(){
 }
 const cats=()=>{const s=S.settings.map.get("categories");return s?s.list:DEFAULT_CATS;};
 const allCats=()=>{const l=cats().slice();for(const r of S.recipes.map.values()) if(!l.includes(r.category)) l.push(r.category);return l;};
+
+/* Estilo propio guardado, o "" si se usa el original */
+const customStyle=()=>{const t=str(obj(S.settings.map.get("photoStyle")).text,STYLE_MAX).trim();return t===DEFAULT_STYLE?"":t;};
+const photoStyle=()=>customStyle()||DEFAULT_STYLE;
+function photoPrompt(name){
+  const t=photoStyle();
+  return t.includes("{receta}")?t.split("{receta}").join(name):t+" Receta: "+name;
+}
 
 /* ---------- Diálogos y avisos ---------- */
 let toastT;
@@ -496,7 +508,7 @@ function refresh(s){
   else if(view.name==="favs") renderFavs();
   else if(view.name==="shop") fillShop();
   else if(view.name==="recipe") renderRecipe();
-  else if(view.name==="more"&&s===S.settings) fillCats();
+  else if(view.name==="more"&&(!s||s===S.settings)){ fillCats(); fillStyle(); }
 }
 function img(id,cls,alt,other){
   const missing=()=>other?el.replaceWith(other()):el.remove();
@@ -706,6 +718,7 @@ function renderEdit(){
     labeled("Categoría",cat),
     h("div",{class:"g2"},labeled("Raciones",field(draft,"servings",{inputmode:"decimal",id:"f-serv"})),labeled("Minutos",field(draft,"minutes",{inputmode:"numeric",id:"f-min"}))),
     h("div",{id:"photo"}),
+    btn("Copiar prompt para la foto",copyPrompt,{id:"copyprompt"}),
     h("h2",null,"Ingredientes"),
     h("p",{class:"mut"},"El precio es opcional: lo que pagas por un paquete y cuánto trae. Ej.: CHF 2.20 por 1 kg. Para calcular: cucharadita = 5 ml, cucharada = 15 ml, taza = 250 ml."),
     h("datalist",{id:"names"},names),
@@ -756,6 +769,13 @@ function photoUI(){
     try{ const b=await resize(f); clearPhoto(); newPhoto=b; photoURL=URL.createObjectURL(b); dirty=true; photoUI(); }
     catch(x){ toast("No se pudo leer esa imagen"); }
   }})),cur||"",cur?btn("Quitar foto",()=>{clearPhoto();draft.photo=null;dirty=true;photoUI();},{class:"bad"}):"");
+}
+async function copyPrompt(){
+  const name=$("f-name").value.trim();
+  if(!name){ toast("Escribe primero el nombre de la receta"); return; }
+  const text=photoPrompt(name);
+  try{ await navigator.clipboard.writeText(text); toast("Prompt copiado. Pégalo en la otra IA"); }
+  catch(e){ showText("No se pudo copiar solo. Copia este texto y pégalo en la otra IA.",text,"Prompt para la foto"); }
 }
 function resize(file){
   return new Promise((res,rej)=>{
@@ -884,16 +904,40 @@ function fillShop(){
 function renderMore(){
   fill($("view"),header("Más"),
     h("h2",{style:"margin-top:0"},"Categorías"),h("div",{id:"cats"}),
+    h("h2",null,"Estilo de mis fotos"),
+    h("div",{class:"box"},h("p",{class:"mut",style:"margin-top:0"},"Es el texto que copia el botón «Copiar prompt para la foto». Donde escribas {receta} irá el nombre de la receta."),
+      h("textarea",{id:"style",rows:10,maxlength:STYLE_MAX,"aria-label":"Estilo de mis fotos",oninput:e=>{e.target.dataset.edited="1";}}),
+      h("div",{class:"row",style:"margin-top:10px"},btn("Guardar estilo",saveStyle,{class:"pri",id:"savestyle"}),btn("Restaurar original",restoreStyle,{id:"resetstyle"}))),
     h("h2",null,"Copia de seguridad"),
-    h("div",{class:"box"},h("p",{class:"mut"},"Guarda recetas, lista de compras, precios y categorías en un archivo. Tus fotos también van dentro del archivo."),
+    h("div",{class:"box"},h("p",{class:"mut"},"Guarda recetas, lista de compras, precios, categorías y el estilo de tus fotos en un archivo. Tus fotos también van dentro del archivo."),
       h("div",{class:"row"},btn("Exportar copia",exportData,{class:"pri",id:"export"})),
       labeled("Importar una copia (archivo .json)",h("input",{type:"file",accept:".json,application/json",id:"import",onchange:async e=>{
         const f=e.target.files[0]; e.target.value=""; if(!f) return;
         try{ await importData(await f.text()); }catch(x){ toast("No se pudo leer el archivo"); }
       }}))));
-  fillCats();
+  fillCats(); fillStyle();
 }
 const settingsOK=()=>mode==="none"||S.settings.ready;
+/* No pisa lo que se está escribiendo cuando llegan datos */
+function fillStyle(){
+  const ta=$("style"); if(!ta) return;
+  const ok=settingsOK();
+  ta.disabled=$("savestyle").disabled=$("resetstyle").disabled=!ok;
+  if(!ta.dataset.edited) ta.value=photoStyle();
+}
+function setStyle(t){
+  t=t.trim();
+  if(t&&t!==DEFAULT_STYLE) put(S.settings,"photoStyle",{text:t.slice(0,STYLE_MAX)});
+  else del(S.settings,"photoStyle");
+  delete $("style").dataset.edited;
+  fillStyle();
+}
+function saveStyle(){ setStyle($("style").value); toast("Estilo guardado"); }
+async function restoreStyle(){
+  if(customStyle()&&!await ask("¿Volver al estilo original? Se perderá el tuyo.","Restaurar")) return;
+  if(!$("style")) return;
+  setStyle(""); toast("Estilo original restaurado");
+}
 function setCats(list){ put(S.settings,"categories",{list}); fillCats(); }
 function fillCats(){
   const box=$("cats"); if(!box) return;
@@ -924,7 +968,7 @@ function renameCat(c){
 }
 function backup(){
   const dump=s=>[...s.map].map(([id,d])=>Object.assign({id},d));
-  return JSON.stringify({app:"recetario",version:1,date:new Date().toISOString(),categories:cats(),recipes:dump(S.recipes),shopping:dump(S.shop),prices:dump(S.prices)},null,2);
+  return JSON.stringify({app:"recetario",version:1,date:new Date().toISOString(),categories:cats(),photoStyle:customStyle()||undefined,recipes:dump(S.recipes),shopping:dump(S.shop),prices:dump(S.prices)},null,2);
 }
 async function exportData(){
   if(mode==="loading"&&!await ask("Tus datos aún no terminaron de cargar; la copia puede estar incompleta. ¿Continuar?","Continuar")) return;
@@ -938,8 +982,12 @@ async function exportData(){
     try{ await downloads.save({filename:"recetario-"+d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+".json",data:text}); toast("Copia guardada"); return; }
     catch(e){ if(e&&e.code==="declined") return; if(e&&e.code==="rate_limited"){toast("Espera un momento y vuelve a intentarlo");return;} }
   }
-  const ta=h("textarea",{readonly:true,value:text,style:"height:40vh","aria-label":"Copia en texto"});
-  dialog([h("p",null,"No se puede descargar aquí. Copia este texto y guárdalo en un archivo .json."),ta,
+  showText("No se puede descargar aquí. Copia este texto y guárdalo en un archivo .json.",text,"Copia en texto");
+}
+/* Texto para copiar a mano cuando no se puede descargar o usar el portapapeles */
+function showText(message,text,label){
+  const ta=h("textarea",{readonly:true,value:text,style:"height:40vh","aria-label":label});
+  dialog([h("p",null,message),ta,
     h("div",{class:"row",style:"margin-top:10px"},btn("Cerrar",closeDlg,{class:"g"}),btn("Copiar",async()=>{ta.select();try{await navigator.clipboard.writeText(text);toast("Copiado");}catch(e){toast("Mantén pulsado el texto para copiarlo");}},{class:"g pri"}))]);
 }
 async function importData(text){
@@ -963,7 +1011,10 @@ async function importData(text){
     for(const c of cleanSettings({list:j.categories}).list) if(!list.some(x=>norm(x)===norm(c))) list.push(c);
     if(list.length!==cats().length) put(S.settings,"categories",{list});
   }
-  fillCats(); toast("Copia importada");
+  /* Las copias antiguas o con el estilo original no cambian el estilo propio */
+  const style=str(j.photoStyle,STYLE_MAX).trim();
+  if(style&&style!==DEFAULT_STYLE&&style!==customStyle()) put(S.settings,"photoStyle",{text:style});
+  fillCats(); fillStyle(); toast("Copia importada");
 }
 
 /* ---------- Temporizadores ---------- */
