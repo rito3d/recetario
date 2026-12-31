@@ -1,5 +1,5 @@
 /* Caché para usar la app sin conexión */
-const SHELL="recetario-v1", IMGS="recetario-img-v1";
+const SHELL="recetario-v2", IMGS="recetario-img-v1";
 const FILES=["./","index.html","store.js","manifest.webmanifest","apple-touch-icon.png","icon-192.png","icon-512.png"];
 const PHOTOS=[
  "https://d8j0ntlcm91z4.cloudfront.net/user_3LR0QgN9wUcERtZh8p7Gy4IBGgv/hf_20261225_132403_ed2e4fd7-fed3-4bc8-8b45-c19ffd21b6df.66019ae51e50cf61a1d33ccf2648a4411b7acc3bcde57c210562952f21372d35.png",

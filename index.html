@@ -172,7 +172,9 @@ label.ck{display:flex;gap:12px;align-items:center;flex:1;min-height:44px}
 
 /* compras */
 ul.items{list-style:none;padding:0;margin:0}
-ul.items li{display:flex;align-items:center;gap:8px;background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--edge);box-shadow:var(--shadow);border-radius:22px;padding:8px 8px 8px 14px;margin-top:10px;min-height:80px}
+ul.items li{display:flex;align-items:center;gap:8px;background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--edge);box-shadow:var(--shadow);border-radius:22px;padding:0 8px 0 14px;margin-top:10px;min-height:80px;transition:transform .26s var(--eo),opacity .26s ease}
+ul.items label.ck{align-self:stretch;padding:8px 0;cursor:pointer}
+ul.items li.out{opacity:0;transform:translateX(40px);pointer-events:none}
 ul.items label.ck .art{width:64px;height:64px}
 ul.items .txt{flex:1;display:flex;flex-direction:column;gap:2px}
 ul.items .txt b{font-size:15px;line-height:1.3}
@@ -181,9 +183,13 @@ ul.items li.on{opacity:.68}
 ul.items li.on .txt b{text-decoration:line-through}
 ul.items button{background:var(--soft);box-shadow:none}
 ul.items button svg.ic{width:18px;height:18px}
-.sum>div{display:flex;justify-content:space-between;gap:10px;font-size:14px;color:var(--mut);padding:4px 0}
-.sum>div:last-child{border-top:1px solid var(--line);margin-top:6px;padding-top:12px;color:var(--fg);font-size:16px;font-weight:800}
-#clear{width:100%}
+.sub.left{font-size:17px;font-weight:800;margin-bottom:8px}
+.prog{height:10px;border-radius:99px;background:var(--track);overflow:hidden;margin-bottom:6px}
+.prog i{display:block;height:100%;border-radius:99px;background:var(--green);transition:width .3s var(--eo)}
+.alldone{text-align:center;font-size:20px;font-weight:800;color:var(--head)}
+#bought{margin-top:16px}
+#bought summary{padding:10px 4px}
+#clear{width:100%;margin-top:14px}
 
 /* barra inferior */
 nav{position:fixed;left:calc(env(safe-area-inset-left) + 10px);right:calc(env(safe-area-inset-right) + 10px);bottom:calc(env(safe-area-inset-bottom) + 10px);max-width:460px;margin:0 auto;background:var(--solid);border:1px solid var(--edge);border-radius:28px;box-shadow:0 2px 8px rgba(30,60,45,.08),0 18px 40px -12px rgba(30,70,55,.38);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;padding:6px 4px;z-index:5}
@@ -870,34 +876,60 @@ function renderShop(){
       addToShop(manual.name,q,manual.unit);
       manual.name=manual.qty=manual.unit=""; name.value=qty.value=unit.value=""; fillShop();
   };
-  fill($("view"),header("Lista de compras"),h("p",{class:"mut sub",id:"nitems"}),
+  fill($("view"),header("Lista de compras"),h("p",{class:"sub left",id:"nitems","aria-live":"polite"}),
+    h("div",{class:"prog",id:"prog","aria-hidden":"true"},h("i")),
     h("div",{id:"shoplist"}),
     h("div",{class:"box",onkeydown:e=>{if(e.key==="Enter"&&e.target.tagName==="INPUT") addManual();}},
       name,h("div",{class:"g3 shopadd",style:"margin-top:8px"},qty,unit,btn("Añadir",addManual,{class:"pri",id:"s-add"}))),
     h("div",{id:"shopsum"}));
   fillShop();
 }
+let boughtOpen=false;
+function shopRow(id,i){
+  const li=h("li",{class:i.checked?"on":null},
+    h("label",{class:"ck"},h("input",{type:"checkbox",checked:i.checked,onchange:e=>{
+        const checked=e.target.checked;
+        const move=()=>{
+          const cur=S.shop.map.get(id); if(!cur) return;
+          put(S.shop,id,Object.assign({},cur,{checked})); fillShop();
+        };
+        if(!checked||matchMedia("(prefers-reduced-motion:reduce)").matches) return move();
+        li.classList.add("out"); setTimeout(move,260);
+      }}),
+      art(match(i.name)||"cesta"),
+      h("span",{class:"txt"},h("b",null,i.name),i.qty!=null||i.unit?h("span",{class:"qty"},fmtQty(i.qty,i.unit)):null)),
+    btn(icon("close"),()=>{del(S.shop,id);fillShop();},{class:"round","aria-label":"Quitar "+i.name}));
+  return li;
+}
 function fillShop(){
   const box=$("shoplist"); if(!box) return;
-  const all=[...S.shop.map].sort((a,b)=>a[1].checked-b[1].checked||a[1].name.localeCompare(b[1].name,"es"));
-  $("nitems").textContent=all.length===1?"1 artículo":all.length+" artículos";
+  const all=[...S.shop.map].sort((a,b)=>a[1].name.localeCompare(b[1].name,"es"));
+  const todo=all.filter(([,i])=>!i.checked), done=all.filter(([,i])=>i.checked);
+  /* al repintar, el foco del teclado / VoiceOver queda en el mismo puesto de la lista */
+  const act=document.activeElement, sel=["#shoplist input","#bought input"].find(q=>act&&act.matches(q));
+  const pos=sel?[...document.querySelectorAll(sel)].indexOf(act):-1;
+  $("nitems").textContent=all.length?"Te falta"+(todo.length===1?" ":"n ")+todo.length+" de "+all.length:"0 artículos";
+  $("prog").hidden=!all.length;
+  $("prog").firstChild.style.width=(all.length?done.length/all.length*100:0)+"%";
   if(!all.length){
     $("shopsum").replaceChildren();
     box.replaceChildren(h("div",{class:"stage"},art("cesta")),h("p",{class:"mut",style:"text-align:center"},mode==="loading"&&!slow&&!S.shop.ready?"Cargando…":"La lista está vacía. Añade productos aquí o desde una receta."));
     return;
   }
-  const done=all.filter(([,i])=>i.checked).map(([id])=>id);
-  box.replaceChildren(h("ul",{class:"items"},all.map(([id,i])=>h("li",{class:i.checked?"on":null},
-      h("label",{class:"ck"},h("input",{type:"checkbox",checked:i.checked,onchange:e=>{put(S.shop,id,Object.assign({},i,{checked:e.target.checked}));fillShop();}}),
-        art(match(i.name)||"cesta"),
-        h("span",{class:"txt"},h("b",null,i.name),i.qty!=null||i.unit?h("span",{class:"qty"},fmtQty(i.qty,i.unit)):null)),
-      btn(icon("close"),()=>{del(S.shop,id);fillShop();},{class:"round","aria-label":"Quitar "+i.name})))));
-  fill($("shopsum"),
-    h("div",{class:"box sum"},h("div",null,h("span",null,"Marcados"),h("span",null,String(done.length))),h("div",null,h("span",null,"Por comprar"),h("span",null,String(all.length-done.length)))),
-    btn(["Borrar marcados ("+done.length+")",arrow()],async()=>{
-      if(!await ask("¿Borrar "+done.length+" producto(s) marcados?","Borrar")) return;
-      done.forEach(id=>del(S.shop,id)); fillShop();
-    },{disabled:!done.length,class:"pri cta",id:"clear"}));
+  fill(box,todo.length?h("ul",{class:"items"},todo.map(([id,i])=>shopRow(id,i)))
+    :[h("div",{class:"stage"},art("cesta")),h("p",{class:"alldone"},"¡Ya tienes todo!")]);
+  fill($("shopsum"),done.length?h("details",{id:"bought",open:boughtOpen,ontoggle:e=>{if(e.target.isConnected) boughtOpen=e.target.open;}},
+    h("summary",null,"Ya comprado ("+done.length+")"),
+    h("ul",{class:"items"},done.map(([id,i])=>shopRow(id,i))),
+    btn(["Borrar comprados ("+done.length+")",arrow()],async()=>{
+      if(!await ask("¿Borrar "+done.length+" producto(s) comprados?","Borrar")) return;
+      done.forEach(([id])=>del(S.shop,id)); fillShop();
+    },{class:"pri cta",id:"clear"})):null);
+  if(sel){
+    const left=document.querySelectorAll(sel);
+    const next=left[Math.min(pos,left.length-1)]||document.querySelector("#bought summary");
+    if(next) next.focus({preventScroll:true});
+  }
 }
 
 /* ---------- Más: categorías y copias ---------- */
